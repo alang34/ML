@@ -64,10 +64,10 @@ class Diagnoser:
         self.latest_val_extras = None
 
     def log(self, epoch, loss, pde_components):
-        cov, mean, std = self.loss_controller.pde_stability(
+        cov, mean, std = self.loss_controller.pdeStability(
             self.loss_controller.loss_history, self.loss_controller.window
         )
-        slope = self.loss_controller.pde_trend(
+        slope = self.loss_controller.pdeTrend(
             self.loss_controller.loss_history, self.loss_controller.window
         )
         mom_x = float(pde_components["rx_rms"].detach().cpu())
@@ -91,7 +91,7 @@ class Diagnoser:
         self.trainingHistory[self._log_idx] = logRow
         self._log_idx += 1
 
-    def log_validation(self, row, extras):
+    def logValidation(self, row, extras):
         self.validationHistory[self._val_idx] = row
         self._val_idx += 1
         self.latest_val_extras = extras
@@ -99,7 +99,7 @@ class Diagnoser:
     def _filled(self):
         return self.trainingHistory[:self._log_idx].numpy()
 
-    def _filled_val(self):
+    def _filledVal(self):
         return self.validationHistory[:self._val_idx].numpy()
     
     

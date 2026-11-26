@@ -8,7 +8,7 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
-def start_dashboard_server(dashboard_dir, port=8000):
+def startDashboardServer(dashboard_dir, port=8000):
     handler = partial(_QuietHandler, directory=str(dashboard_dir))
     httpd = ThreadingHTTPServer(("0.0.0.0", port), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)

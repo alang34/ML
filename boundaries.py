@@ -6,14 +6,14 @@ import numpy as np
 import torch
 
 
-def _open_foam(path):
+def _openFoam(path):
     if path.is_file():
         return path.open("rb")
     return gzip.open(path.with_suffix(path.suffix + ".gz"), "rb")
 
 
 def _patches(path):
-    with _open_foam(path) as stream:
+    with _openFoam(path) as stream:
         contents = stream.read().decode()
     contents = re.sub(r"/\*.*?\*/|//[^\n]*", "", contents, flags=re.S)
     return {
@@ -22,7 +22,7 @@ def _patches(path):
     }
 
 
-def _mesh_list(stream):
+def _meshList(stream):
     header = []
     for line in stream:
         if line.strip() == b"}":
@@ -36,8 +36,7 @@ def _mesh_list(stream):
     return count
 
 
-def _face_geometry(vertices):
-    # Compute the area vector and centroid using triangles around the vertex mean.
+def _faceGeometry(vertices):
     origin = vertices.mean(axis=0)
     offsets = vertices - origin
     following = np.roll(offsets, -1, axis=0)
@@ -52,26 +51,73 @@ def _face_geometry(vertices):
     return np.r_[center, normal, area]
 
 
-def _mesh_geometry(mesh, patches):
-    with _open_foam(mesh / "points") as stream:
-        count = _mesh_list(stream)
+def faceScalarAverage(vertices, values, normal):
+    offsets = vertices - vertices.mean(axis=0)
+    triangles = np.cross(offsets, np.roll(offsets, -1, axis=0))
+    weights = triangles @ normal
+    triangle_values = (values.mean() + values + np.roll(values, -1)) / 3
+    return np.average(triangle_values, weights=weights)
+
+
+def molecularViscosity(case):
+    transport = (case["path"].parent / "constant/transportProperties").read_text()
+    return float(re.search(r"\bnu\s+(?:nu\s+)?\[[^\]]+\]\s+([^;]+);", transport)[1])
+
+
+def _wallPointNut(points, faces, exported):
+    point_ids = np.unique(np.concatenate(faces))
+    values = np.full(len(point_ids), np.nan)
+    if exported is not None:
+        from scipy.spatial import cKDTree
+
+        valid = exported[np.isfinite(exported).all(axis=1) & (exported[:, 3] >= 0)]
+        if len(valid):
+            xyz = points[point_ids]
+            _, closest = cKDTree(valid[:, :3]).query(xyz)
+            matched = np.isclose(xyz, valid[closest, :3], rtol=6e-6, atol=6e-7).all(axis=1)
+            values[matched] = valid[closest[matched], 3]
+    return point_ids, values
+
+
+def _meshPoints(mesh):
+    with _openFoam(mesh / "points") as stream:
+        count = _meshList(stream)
         rows = b"".join(islice(stream, count)).translate(None, b"()")
-        points = np.fromstring(rows.decode(), sep=" ").reshape(count, 3)
-    with _open_foam(mesh / "faces") as stream:
-        count = _mesh_list(stream)
+        return np.fromstring(rows.decode(), sep=" ").reshape(count, 3)
+
+
+def _faceVertices(line):
+    count, labels = line.split(b"(", 1)
+    vertices = np.fromstring(labels.split(b")", 1)[0].decode(), dtype=np.int64, sep=" ")
+    if len(vertices) != int(count):
+        raise ValueError("Invalid vertex list in OpenFOAM face")
+    return vertices
+
+
+def _meshGeometry(mesh, patches, wall_viscosity=None):
+    points = _meshPoints(mesh)
+    with _openFoam(mesh / "faces") as stream:
+        count = _meshList(stream)
         index = 0
         for name, start, size, group, target in sorted(patches, key=lambda patch: patch[1]):
             if start < index or start + size > count:
                 raise ValueError(f"Invalid face range for {name}")
             faces = islice(stream, start - index, start - index + size)
-            geometry = np.empty((size, 7))
-            for i in range(size):
-                line = next(faces)
-                n, labels = line.split(b"(", 1)
-                vertices = np.fromstring(labels.split(b")", 1)[0].decode(), dtype=np.int64, sep=" ")
-                if len(vertices) != int(n):
-                    raise ValueError(f"Invalid face in {name}")
-                geometry[i] = _face_geometry(points[vertices])
+            measure_wall = group == "wall" and wall_viscosity is not None
+            geometry = np.empty((size, 7 + measure_wall))
+            if measure_wall:
+                faces = [_faceVertices(line) for line in faces]
+                if len(faces) != size:
+                    raise ValueError(f"Incomplete wall patch {name}")
+                point_ids, nut = _wallPointNut(points, faces, wall_viscosity.get(name))
+                for i, face in enumerate(faces):
+                    vertices = points[face]
+                    geometry[i, :7] = _faceGeometry(vertices)
+                    values = nut[np.searchsorted(point_ids, face)]
+                    geometry[i, 7] = faceScalarAverage(vertices, values, geometry[i, 3:6])
+            else:
+                for i in range(size):
+                    geometry[i] = _faceGeometry(points[_faceVertices(next(faces))])
             index = start + size
             yield group, target, geometry
 
@@ -79,13 +125,14 @@ def _mesh_geometry(mesh, patches):
 class VelocityBoundaries:
     """Equal weight per case and condition, with area-weighted faces in each group."""
 
-    def __init__(self, cases, batch_size, seed, device):
+    def __init__(self, cases, batch_size, seed, device, *, wall_viscosity=None):
         if batch_size <= 0:
             raise ValueError("Boundary sample size must be positive")
         self.batch_size = batch_size
         self.device = device
         self.generator = torch.Generator().manual_seed(seed)
         self.groups = []
+        self.force_surfaces = []
         max_speed = max(case["u_ref"] for case in cases)
         for case in cases:
             directory = case["path"].parent
@@ -111,7 +158,6 @@ class VelocityBoundaries:
                     target = np.fromstring(value[1], sep=" ")
                     if target.shape != (3,) or not np.isfinite(target).all():
                         raise ValueError(f"Invalid velocity for {directory.name}/{name}")
-                    # These are steady cases with a static mesh.
                     group = "wall" if is_wall else "fixed"
                 elif is_wall:
                     raise ValueError(f"Unsupported wall velocity condition {kind} at {directory.name}/{name}")
@@ -119,10 +165,14 @@ class VelocityBoundaries:
                     continue
                 patches.append((name, int(patch["startFace"]), int(patch["nFaces"]), group, target))
             grouped = {}
+            wall_nut = []
             lengths = np.array([case["l_ref"], case["cross_ref"], case["cross_ref"]])
             speed = case["u_ref"]
-            for group, target, geometry in _mesh_geometry(mesh, patches):
-                center, normal, area = geometry[:, :3], geometry[:, 3:6], geometry[:, 6:]
+            patch_nut = None if wall_viscosity is None else wall_viscosity.get(case["case_id"], {})
+            for group, target, geometry in _meshGeometry(mesh, patches, patch_nut):
+                center, normal, area = geometry[:, :3], geometry[:, 3:6], geometry[:, 6:7]
+                if geometry.shape[1] == 8:
+                    wall_nut.append(geometry[:, 7])
                 conditioning = np.full_like(area, speed / max_speed)
                 rows = np.column_stack((center / lengths, conditioning, normal,
                                         np.broadcast_to(target / speed, center.shape), area))
@@ -133,6 +183,11 @@ class VelocityBoundaries:
                 faces = torch.as_tensor(np.concatenate(rows), dtype=torch.float32)
                 cumulative_area = faces[:, -1].double().cumsum(dim=0)
                 self.groups.append((group, faces, cumulative_area))
+                if group == "wall" and wall_nut:
+                    nut = torch.from_numpy(np.concatenate(wall_nut)).float()
+                    missing = int(nut.isnan().sum())
+                    viscosity = molecularViscosity(case) + nut.nan_to_num(nan=0.0)
+                    self.force_surfaces.append((case, faces, cumulative_area, viscosity, missing))
             summary = ", ".join(f"{group}={sum(len(r) for r in rows):,}" for group, rows in grouped.items())
             print(f"Velocity boundaries for {directory.name}: {summary}")
 

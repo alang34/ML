@@ -11,11 +11,11 @@ def _scalar(value):
     return float(value)
 
 
-def _json_safe(value):
+def _jsonSafe(value):
     if isinstance(value, dict):
-        return {key: _json_safe(item) for key, item in value.items()}
+        return {key: _jsonSafe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
+        return [_jsonSafe(item) for item in value]
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return value
@@ -30,12 +30,12 @@ class Monitor:
         self.alerts_path = self.dashboard_dir / "alerts.json"
 
         if not self.alerts_path.exists():
-            self._write_json(self.alerts_path, {"alerts": []})
+            self._writeJson(self.alerts_path, {"alerts": []})
 
-    def _write_json(self, path, obj):
+    def _writeJson(self, path, obj):
         tmp = path.with_suffix(".tmp")
         with open(tmp, "w") as f:
-            json.dump(_json_safe(obj), f, indent=2, default=str, allow_nan=False)
+            json.dump(_jsonSafe(obj), f, indent=2, default=str, allow_nan=False)
         tmp.replace(path)
 
     def alert(self, message, severity="info", epoch=None):
@@ -52,7 +52,7 @@ class Monitor:
             "message": message,
         })
         payload["alerts"] = payload["alerts"][-200:]
-        self._write_json(self.alerts_path, payload)
+        self._writeJson(self.alerts_path, payload)
 
     def update(self, trainer, plot_updated=False):
         from diagnostics import LogCol, ValLogCol
@@ -70,7 +70,7 @@ class Monitor:
         status = {
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "status": "Training" if trainer.epoch < trainer.config.EPOCHS else "Complete",
-            "phase": {-1: "Warmup", 0: "Supervised", 1: "PDE ramp"}.get(lc.status, "?"),
+            "phase": "Joint training",
             "epoch": trainer.epoch,
             "total_epochs": trainer.config.EPOCHS,
             "progress_percent": round(100 * progress, 3),
@@ -190,5 +190,5 @@ class Monitor:
         status["last_checkpoint"] = getattr(trainer.checkpoint_manager, "last_save_info", {"epoch": None, "status": "No checkpoint saved yet"})
         status["save_log"] = getattr(trainer.checkpoint_manager, "save_log", [])[-50:]
 
-        self._write_json(self.status_path, status)
+        self._writeJson(self.status_path, status)
         

@@ -55,6 +55,9 @@ footer{color:var(--muted);font-size:.74rem;text-align:right;padding:14px 2px 0}
 <section class="panel"><div id="configGrid" class="kv-grid"></div></section>
 
 <div class="section-title"><h2>Plots</h2><span id="updatedAt" class="muted"></span></div>
+<section class="plot-grid">
+<article class="plot-panel missing" data-image="force_monitor.png"><h3>Mean aerodynamic force coefficients</h3><img alt="Dimensionless drag, lift, and total force coefficients with surface-sampling uncertainty"><div class="plot-placeholder">Waiting for force coefficients</div></article>
+<article class="plot-panel missing" data-image="force_delta.png"><h3>Step-to-step coefficient changes</h3><img alt="Signed changes in drag, lift, and total force coefficients with paired uncertainty"><div class="plot-placeholder">Waiting for coefficient changes</div></article>
 <article class="plot-panel monitor-full" data-image="training_monitor.png"><h3>Combined training monitor</h3><img alt="Combined training monitor"><div class="plot-placeholder">Waiting for training_monitor.png</div></article>
 </section>
 
@@ -113,7 +116,7 @@ function renderTables(d){
  ['Total loss',fmt(L.total),'Optimizer objective'],['Data loss',fmt(L.data),'Supervised CFD objective'],
  ['Raw PDE loss',fmt(L.pde_raw),'Before lambda'],['Weighted PDE loss',fmt(L.weighted_pde),ratioPct(C.weighted_pde_to_data)+' of data loss'],
  ['Effective lambda',fmt(P.effective_lambda),'PDE loss multiplier'],['EMA cosine',fixed(P.gradient_cosine,3),'Gate '+ratioPct(P.cosine_gate)],
- ['Scheduled ratio cap',ratioPct(P.scheduled_ratio_cap),'Maximum currently allowed'],['Desired ratio',ratioPct(P.desired_grad_ratio),'Cap x cosine gate'],
+ ['Target ratio cap',ratioPct(P.scheduled_ratio_cap),'Maximum target gradient ratio'],['Desired ratio',ratioPct(P.desired_grad_ratio),'Cap x cosine gate'],
  ['Target weighted ratio',ratioPct(P.target_grad_ratio),'EMA-smoothed desired ratio'],['Actual weighted ratio',ratioPct(P.actual_grad_ratio),'Applied PDE/data gradient ratio'],
  ['Data gradient norm',fmt(P.data_grad_norm),''],['Raw PDE gradient norm',fmt(P.pde_grad_norm),fixed(C.pde_to_data_grad_ratio,2)+'x data gradient'],
  ['Weighted PDE gradient norm',fmt(P.weighted_pde_grad_norm),ratioPct(C.actual_weighted_grad_ratio)+' of data gradient'],

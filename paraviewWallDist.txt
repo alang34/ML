@@ -16,10 +16,10 @@ input0 = self.GetInputDataObject(0, 0)
 output = self.GetOutputDataObject(0)
 output.ShallowCopy(input0)
 
-def base_name(name):
+def baseName(name):
     return None if name is None else name.split('/')[-1]
 
-def is_composite(blk):
+def isComposite(blk):
     return blk.IsA("vtkMultiBlockDataSet") or blk.IsA("vtkMultiPieceDataSet") \
         or blk.IsA("vtkPartitionedDataSetCollection") or blk.IsA("vtkPartitionedDataSet")
 
@@ -35,11 +35,11 @@ def recurse(mb, path):
         blk = mb.GetBlock(i)
         if blk is None:
             continue
-        if is_composite(blk):
+        if isComposite(blk):
             recurse(blk, path + [i])
             continue
         all_leaf_names.append(name)
-        bname = base_name(name)
+        bname = baseName(name)
         if bname == "internalMesh":
             state["internal_mesh_path"] = path + [i]
         elif bname not in EXCLUDE_NAMES:
@@ -53,21 +53,20 @@ recurse(input0, [])
 internal_mesh_path = state["internal_mesh_path"]
 
 if internal_mesh_path is None:
-    raise RuntimeError("Could not find 'internalMesh'. Available leaf blocks: %s" % all_leaf_names)
+    raise RuntimeError(f"Missing internalMesh in {all_leaf_names}")
 if not wall_patch_names:
-    raise RuntimeError("No boundary patches left after excluding %s. Available: %s" %
-                        (EXCLUDE_NAMES, all_leaf_names))
+    raise RuntimeError(f"No wall patches among {all_leaf_names}")
 
 wall_append.Update()
 wall_poly = wall_append.GetOutput()
 
-def get_nested_block(mb, path):
+def getNestedBlock(mb, path):
     blk = mb
     for idx in path:
         blk = blk.GetBlock(idx)
     return blk
 
-internal_mesh = get_nested_block(input0, internal_mesh_path)
+internal_mesh = getNestedBlock(input0, internal_mesh_path)
 
 wall_wrapped = dsa.WrapDataObject(wall_poly)
 wall_pts = np.asarray(wall_wrapped.Points)
@@ -81,7 +80,7 @@ dist, _ = tree.query(mesh_pts, k=1)
 vtk_arr = numpy_to_vtk(dist.astype(np.float64), deep=True)
 vtk_arr.SetName("wallDist")
 
-out_internal = get_nested_block(output, internal_mesh_path)
+out_internal = getNestedBlock(output, internal_mesh_path)
 out_internal.GetPointData().AddArray(vtk_arr)
 
 print("wallDist computed using %d boundary points from patches: %s" %

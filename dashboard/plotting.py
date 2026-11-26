@@ -2,26 +2,34 @@ import matplotlib
 import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import PercentFormatter
+from matplotlib.colors import Normalize, SymLogNorm
+from matplotlib.ticker import MaxNLocator, PercentFormatter
 from diagnostics import LogCol, ValLogCol
-from config import params
 
 
-def render_training_monitor(diagnoser, save_path, residual, latest_fields):
+def renderTrainingMonitor(diagnoser, save_path, residual, latest_fields, *,
+                            residual_snapshot=None, boundaries=None):
     data = diagnoser._filled()
     if data.shape[0] == 0:
         return
 
     epochs = data[:, LogCol.EPOCH]
-    val_data = diagnoser._filled_val()
-    pde = epochs > params.PRETRAIN_EPOCHS
+    val_data = diagnoser._filledVal()
 
-    fig = plt.figure(figsize=(20, 24))
-    grid = fig.add_gridspec(6, 3)
+    show_detail = residual_snapshot is not None and any(
+        group == "wall" for group, _, _ in getattr(boundaries, "groups", ())
+    )
+    fig = plt.figure(figsize=(20, 32 if show_detail else 28))
+    grid = fig.add_gridspec(8 if show_detail else 7, 3)
     axes = np.array([[fig.add_subplot(grid[row, col]) for col in range(3)]
                      for row in range(5)])
     sampling_grid = grid[5, :].subgridspec(1, 4, wspace=.4)
     sampling_axes = [fig.add_subplot(sampling_grid[0, col]) for col in range(4)]
+    projection_grid = grid[6:, :].subgridspec(2 if show_detail else 1, 4,
+                                              width_ratios=(1, 1, 1, .04), wspace=.27)
+    projection_axes = [fig.add_subplot(projection_grid[0, col]) for col in range(3)]
+    detail_axes = [fig.add_subplot(projection_grid[1, col]) for col in range(3)] if show_detail else []
+    projection_colorbar = fig.add_subplot(projection_grid[:, 3])
 
     ax = axes[0, 0]
     ax.plot(epochs, data[:, LogCol.U_LOSS] + data[:, LogCol.V_LOSS] + data[:, LogCol.W_LOSS] + data[:,LogCol.P_LOSS], label="data (raw)")
@@ -60,7 +68,8 @@ def render_training_monitor(diagnoser, save_path, residual, latest_fields):
     ax.plot(epochs, data[:, LogCol.STD], label="std")
     ax.plot(epochs, data[:, LogCol.MEAN], label="mean")
     ax.plot(epochs, data[:, LogCol.SLOPE], label="slope")
-    relative_slope = (data[:, LogCol.SLOPE] / data[:, LogCol.MEAN])
+    mean = data[:, LogCol.MEAN]
+    relative_slope = np.divide(data[:, LogCol.SLOPE], mean, out=np.zeros_like(mean), where=mean != 0)
     ax.plot(epochs, relative_slope, label="slope/mean")
     ax.set_yscale("log")
     ax.set_title("PDE residual stability; Avg over last 20: ")
@@ -117,53 +126,178 @@ def render_training_monitor(diagnoser, save_path, residual, latest_fields):
     if mag.size: ax.legend()
     
     ax = axes[2,2]
-    save_parity_plots(latest_fields, "u", ax)
+    saveParityPlots(latest_fields, "u", ax)
     
     ax = axes[3,0]
-    save_parity_plots(latest_fields, "v", ax)
+    saveParityPlots(latest_fields, "v", ax)
     
     ax = axes[3,1]
-    save_parity_plots(latest_fields, "w", ax)
+    saveParityPlots(latest_fields, "w", ax)
     
     ax = axes[3,2]
-    save_parity_plots(latest_fields, "p", ax)
+    saveParityPlots(latest_fields, "p", ax)
     
     ax = axes[4,0]
-    cosine = data[pde, LogCol.GRAD_COSINE]
-    ax.plot(epochs[pde], cosine, label=f"EMA cosine ({cosine[-1]:.3g})" if cosine.size else "EMA cosine")
+    cosine = data[:, LogCol.GRAD_COSINE]
+    ax.plot(epochs, cosine, label=f"EMA cosine ({cosine[-1]:.3g})")
     ax.axhline(0.1, color="green", linestyle="--", label="increase threshold")
     ax.axhline(-0.05, color="red", linestyle="--", label="decrease threshold")
     ax.axhline(0, color="black", linewidth=0.7)
     ax.set_title("Data/PDE gradient alignment"); ax.set_xlabel("epoch"); ax.set_ylim(-1.05, 1.05); ax.legend()
 
     ax = axes[4,1]
-    data_norm, pde_norm = data[pde, LogCol.DATA_GRAD_NORM], data[pde, LogCol.PDE_GRAD_NORM]
-    weighted_norm = pde_norm*data[pde, LogCol.LAMBDA_PDE]
-    ax.plot(epochs[pde], data_norm, label="data gradient")
-    ax.plot(epochs[pde], pde_norm, label="raw PDE gradient")
-    ax.plot(epochs[pde], weighted_norm, label="weighted PDE gradient")
+    data_norm, pde_norm = data[:, LogCol.DATA_GRAD_NORM], data[:, LogCol.PDE_GRAD_NORM]
+    weighted_norm = pde_norm * data[:, LogCol.LAMBDA_PDE]
+    ax.plot(epochs, data_norm, label="data gradient")
+    ax.plot(epochs, pde_norm, label="raw PDE gradient")
+    ax.plot(epochs, weighted_norm, label="weighted PDE gradient")
     ax.set_yscale("symlog", linthresh=1e-12); ax.set_title("Objective gradient norms"); ax.set_xlabel("epoch"); ax.legend()
 
     ax = axes[4,2]
-    pde_epochs = epochs[pde]
-    progress = np.clip((pde_epochs-params.PRETRAIN_EPOCHS)/params.PDE_RAMP_EPOCHS, 0, 1)
-    ratio_cap = params.PDE_MAX_GRAD_RATIO*0.5*(1-np.cos(np.pi*progress))
-    actual_ratio = data[pde, LogCol.LAMBDA_PDE]*pde_norm/np.maximum(data_norm, 1e-12)
-    ax.plot(pde_epochs, ratio_cap, label="scheduled maximum")
-    ax.plot(pde_epochs, data[pde, LogCol.TARGET_GRAD_RATIO], label="target ratio")
-    ratio_label = f"actual weighted ratio ({actual_ratio[-1]:.3g})" if actual_ratio.size else "actual weighted ratio"
-    ax.plot(pde_epochs, actual_ratio, label=ratio_label)
-    ratio_limit = float(ratio_cap[-1]) if ratio_cap.size else params.PDE_MAX_GRAD_RATIO
-    ax.set_title("PDE gradient influence"); ax.set_xlabel("epoch"); ax.set_ylim(0, max(ratio_limit, 1e-6)); ax.legend()
+    actual_ratio = weighted_norm / np.maximum(data_norm, 1e-12)
+    ax.axhline(diagnoser.config.PDE_MAX_GRAD_RATIO, label="target ratio cap")
+    ax.plot(epochs, data[:, LogCol.TARGET_GRAD_RATIO], label="target ratio")
+    ax.plot(epochs, actual_ratio, label=f"actual weighted ratio ({actual_ratio[-1]:.3g})")
+    ax.set_title("PDE gradient influence"); ax.set_xlabel("epoch"); ax.set_ylim(bottom=0); ax.legend()
 
-    plot_sampling_distribution(sampling_axes, diagnoser.data)
+    plotSamplingDistribution(sampling_axes, diagnoser.data)
+    centers, residuals = residual_snapshot if residual_snapshot is not None else (None, None)
+    plotResidualProjections(projection_axes, projection_colorbar, diagnoser, residuals,
+                              centers, boundaries, detail_axes=detail_axes)
     
     fig.tight_layout()
-    fig.savefig(save_path, dpi=110)
+    fig.savefig(save_path, dpi=140)
     plt.close(fig)
 
 
-def plot_sampling_distribution(axes, dataset):
+def renderForcePlots(forces, dashboard_dir):
+    if not forces.count:
+        return
+    start = max(0, forces.count - 2000)
+    epochs = forces.epochs[start:forces.count].numpy()
+    history = (forces.history[start:forces.count] / forces.force_scale[None, :, None, None]).numpy()
+    components = ("Drag $C_D$ (+x)", "Lift $C_L$ (+z)", "Total $C_F$")
+    for delta, filename in ((False, "force_monitor.png"), (True, "force_delta.png")):
+        field = 2 if delta else 0
+        values, intervals = history[:, :, field, :], history[:, :, field + 1, :]
+        fig, axes = plt.subplots(3, 1, figsize=(10, 7), sharex=True)
+        for i, (ax, component) in enumerate(zip(axes, components)):
+            series = [(values[:, case, i], intervals[:, case, i], label, False)
+                      for case, label in enumerate(forces.case_labels)]
+            if len(forces.case_labels) > 1:
+                mean = values[:, :, i].mean(axis=1)
+                interval = np.linalg.norm(intervals[:, :, i], axis=1) / len(forces.case_labels)
+                series.append((mean, interval, "Equal-case mean", True))
+            for y, error, label, mean in series:
+                line, = ax.plot(epochs, y, label=label, linewidth=1.6 if mean else 1,
+                                linestyle="--" if mean else "-", marker="." if len(epochs) < 20 else None,
+                                color="0.2" if mean else None)
+                lower = y - error
+                if i == 2 and not delta:
+                    lower = np.maximum(lower, 0)
+                ax.fill_between(epochs, lower, y + error, color=line.get_color(), alpha=.13, linewidth=0)
+            if delta:
+                ax.axhline(0, color="0.55", linewidth=.8, zorder=0)
+            ax.set_ylabel(f"{'Δ ' if delta else ''}{component}")
+            ax.grid(alpha=.18)
+        if delta and not np.isfinite(values).any():
+            axes[1].text(.5, .65, "Waiting for consecutive optimizer updates", ha="center",
+                         transform=axes[1].transAxes)
+        axes[-1].set_xlabel("Optimizer epoch")
+        axes[-1].xaxis.set_major_locator(MaxNLocator(integer=True, nbins=7))
+        axes[-1].ticklabel_format(axis="x", style="plain", useOffset=False)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(.5, .99), ncol=min(len(labels), 4),
+                   frameon=False, title=f"{forces.samples_per_case} fixed wall draws per case · Approx. 95% sampling intervals"
+                   if forces.samples_per_case > 1 else "One wall draw per case")
+        fig.tight_layout(rect=(0, 0, 1, .89))
+        path = dashboard_dir / filename
+        temp = path.with_suffix(".tmp")
+        fig.savefig(temp, format="png", dpi=120)
+        plt.close(fig)
+        temp.replace(path)
+
+
+def plotResidualProjections(axes, colorbar_axis, diagnoser, residual, centers, boundaries, *, detail_axes=()):
+    if centers is None or len(centers) == 0:
+        for ax in axes:
+            ax.set_axis_off()
+        axes[1].text(.5, .5, "Residual locations unavailable", ha="center", va="center",
+                     transform=axes[1].transAxes)
+        colorbar_axis.set_axis_off()
+        return
+
+    positions = centers.detach().cpu().numpy()
+    magnitude = np.linalg.norm(residual.detach().cpu().numpy().astype(np.float64), axis=1)
+    bounds, wall = _projectionGeometry(diagnoser, positions, boundaries)
+    center = bounds.mean(axis=0)
+    if len(wall):
+        wall_low, wall_high = wall.min(axis=0), wall.max(axis=0)
+        center = np.where((wall_low <= center) & (center <= wall_high), center,
+                          (wall_low + wall_high) / 2)
+
+    cell_width = float((bounds[1] - bounds[0]).max()) / 400 or 1.0
+    first = np.floor((bounds[0] - center) / cell_width + .5).astype(int)
+    last = np.ceil((bounds[1] - center) / cell_width + .5).astype(int)
+    edges = [mid + (np.arange(lo, hi + 1) - .5) * cell_width
+             for mid, lo, hi in zip(center, first, last)]
+
+    planes = ((0, 1, 2), (0, 2, 1), (1, 2, 0))
+    means = []
+    for i, j, _ in planes:
+        coordinates = positions[:, i], positions[:, j]
+        bins = edges[i], edges[j]
+        counts = np.histogram2d(*coordinates, bins=bins)[0]
+        total = np.histogram2d(*coordinates, bins=bins, weights=magnitude)[0]
+        mean = np.divide(total, counts, out=np.full_like(total, np.nan), where=counts > 0)
+        means.append(np.ma.masked_invalid(mean.T))
+
+    max_mean = max((float(mean.max()) for mean in means if mean.count()), default=0.)
+    norm = (SymLogNorm(linthresh=max_mean / 1000, vmin=0, vmax=max_mean) if max_mean > 0
+            else Normalize(vmin=0, vmax=1))
+    directions = "xyz"
+    outline = wall[::max(1, (len(wall) + 2199) // 2200)]
+    views = [(axes, bounds, "residual projection")]
+    if len(detail_axes) and len(wall):
+        span = wall_high - wall_low
+        detail_bounds = np.stack((np.maximum(bounds[0], wall_low - span * [.2, 1.5, 1.5]),
+                                  np.minimum(bounds[1], wall_high + span * [1.2, 1.5, 1.5])))
+        views.append((detail_axes, detail_bounds, "rocket and wake detail"))
+    for view_axes, limits, label in views:
+        for ax, (i, j, k), mean in zip(view_axes, planes, means):
+            ax.scatter(outline[:, i], outline[:, j], s=.5, color="0.25", alpha=.23, zorder=3)
+            colors = ax.pcolormesh(edges[i], edges[j], mean, cmap="viridis", norm=norm, zorder=2)
+            ax.axvline(center[i], color="0.45", linestyle="--", linewidth=.7)
+            ax.axhline(center[j], color="0.45", linestyle="--", linewidth=.7)
+            ax.set(xlim=limits[:, i], ylim=limits[:, j], xlabel=f"{directions[i]} (m)",
+                   ylabel=f"{directions[j]} (m)",
+                   title=f"{directions[i].upper()}{directions[j].upper()} {label}\n"
+                         f"{directions[k]} = {center[k]:.3g} m")
+
+    colorbar_axis.figure.colorbar(colors, cax=colorbar_axis, label=r"Mean PDE residual magnitude $\|r\|_2$")
+
+
+def _projectionGeometry(diagnoser, positions, boundaries):
+    geometry = getattr(diagnoser, "_residual_projection_geometry", None)
+    if geometry is not None:
+        return geometry
+
+    data = getattr(diagnoser, "data", None)
+    if data is None:
+        return np.stack((positions.min(axis=0), positions.max(axis=0))), np.empty((0, 3))
+
+    length, cross = diagnoser.model.coordinate_lengths
+    lengths = np.array((length, cross, cross))
+    inputs = data._all_inputs[:, :3]
+    bounds = np.stack((inputs.amin(dim=0).cpu().numpy(), inputs.amax(dim=0).cpu().numpy())) * lengths
+    walls = [faces[:, :3].cpu().numpy() for group, faces, _ in getattr(boundaries, "groups", ())
+             if group == "wall"]
+    wall = np.concatenate(walls) * lengths if walls else np.empty((0, 3))
+    diagnoser._residual_projection_geometry = bounds, wall
+    return bounds, wall
+
+
+def plotSamplingDistribution(axes, dataset):
     if dataset is None:
         for ax in axes:
             ax.text(.5, .5, "Sampling distribution unavailable", ha="center", va="center",
@@ -222,7 +356,7 @@ def plot_sampling_distribution(axes, dataset):
         if i == 0:
             ax.legend(fontsize=8)
     
-def save_parity_plots(fields, name, ax):
+def saveParityPlots(fields, name, ax):
     pred, true = fields[name]
 
     pred_np = pred.detach().cpu().numpy().ravel()

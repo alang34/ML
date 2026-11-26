@@ -10,12 +10,14 @@ import random
 class OpenFOAMDataSet(Dataset):
     def __init__(self, csv_files, input_cols, target_cols, n_train, n_val, power=-2, seed=params.SEED, min_weight=0,
                  *, persistent_fraction=0.0, near_body_distance=0.10, wake_deficit=0.05,
-                 supervise_vorticity=False):
+                 supervise_vorticity=False, load_eddy_viscosity=False, load_wall_viscosity=False):
         if not 0 <= persistent_fraction < 1:
             raise ValueError("Persistent training fraction must be in [0, 1)")
         self.u_ref_scale = max(float(case["u_ref"]) for case in params.CASE_FILES)
         data_list = []
         region_masks = []
+        self.eddy_viscosity = {}
+        self.wall_eddy_viscosity = {}
         for csv in csv_files:
             csv = Path(csv)
             for case in params.CASE_FILES:
@@ -23,6 +25,18 @@ class OpenFOAMDataSet(Dataset):
                     print(f"Match found! Adding u_ref to: {csv.name}")
                     df = pd.read_csv(csv)
                     df = df.rename(columns = params.COLUMN_MAP)
+                    if load_eddy_viscosity:
+                        interior = df.loc[df["Block Name"].eq("internalMesh"), ["x", "y", "z", "nut"]]
+                        closure = interior.to_numpy(copy=True)
+                        if not len(closure) or not np.isfinite(closure).all() or (closure[:, 3] < 0).any():
+                            raise ValueError(f"{csv.name} requires finite, nonnegative internalMesh nut values")
+                        self.eddy_viscosity[case["case_id"]] = closure
+                    if load_wall_viscosity and {"Block Name", "nut"}.issubset(df):
+                        wall = df.loc[~df["Block Name"].eq("internalMesh"), ["Block Name", "x", "y", "z", "nut"]]
+                        self.wall_eddy_viscosity[case["case_id"]] = {
+                            name: patch[["x", "y", "z", "nut"]].to_numpy(copy=True)
+                            for name, patch in wall.groupby("Block Name", sort=False)
+                        }
                     if persistent_fraction or supervise_vorticity:
                         if "wallDist" not in df or "wake_start_x" not in case:
                             raise ValueError(f"{csv.name} requires wallDist and wake_start_x for region sampling")
@@ -38,7 +52,6 @@ class OpenFOAMDataSet(Dataset):
                     if supervise_vorticity:
                         if "vorticity_0" not in df:
                             raise ValueError(f"{csv.name} requires vorticity_0 for wake supervision")
-                        # Nondimensional streamwise vorticity is omega_x * L / Uref.
                         df["vorticity_0"] *= case["l_ref"] / case["u_ref"]
                     df["u_ref"] = case["u_ref"]
                     df["u_ref"] = df["u_ref"] / self.u_ref_scale
@@ -92,19 +105,18 @@ class OpenFOAMDataSet(Dataset):
         self.training_bounds = reference_inputs.amin(dim=0), reference_inputs.amax(dim=0)
         self.target_scales = reference_targets.std(dim=0).clamp_min(1e-6)
         self.target_mean = reference_targets.mean(dim=0)
-        self._persistent_train_idx = self._persistent_indices(region_masks, int(n_train * persistent_fraction), seed)
+        self._persistent_train_idx = self._persistentIndices(region_masks, int(n_train * persistent_fraction), seed)
         self._refresh_excluded = self._val_mask.clone()
         self._refresh_excluded[self._persistent_train_idx] = True
         if self._persistent_train_idx.numel():
-            # Keep the original weighted draw for the remaining initial samples.
             rotating = train_idx[~self._refresh_excluded[train_idx]]
             train_idx = torch.cat((self._persistent_train_idx, rotating[:n_train - len(self._persistent_train_idx)]))
-        self._set_training(train_idx)
+        self._setTraining(train_idx)
         self.val_inputs, self.val_targets = inputs[val_idx], targets[val_idx]
 
         self.val_deficit = self.getDeficit(self.val_targets)
         if supervise_vorticity:
-            self._prepare_vorticity(
+            self._prepareVorticity(
                 region_masks, torch.as_tensor(data_df["vorticity_0"].to_numpy(), dtype=torch.float32), seed,
             )
 
@@ -114,19 +126,19 @@ class OpenFOAMDataSet(Dataset):
     def __getitem__(self, idx):
         return self.train_inputs[idx], self.train_targets[idx]
 
-    def refresh_training(self, seed):
+    def refreshTraining(self, seed):
         idx = self.sampleIndexes(
             self._all_targets, self._n_train - len(self._persistent_train_idx), self._power,
             self._min_weight, self._refresh_excluded, torch.Generator().manual_seed(seed),
             probabilities=self._sampling_probabilities,
         )
-        self._set_training(torch.cat((self._persistent_train_idx, idx)))
+        self._setTraining(torch.cat((self._persistent_train_idx, idx)))
 
-    def _set_training(self, idx):
+    def _setTraining(self, idx):
         self.train_inputs, self.train_targets = self._all_inputs[idx], self._all_targets[idx]
         self.train_crossflow_scores = self._crossflow_sampling_scores[idx]
 
-    def _prepare_vorticity(self, regions, labels, seed):
+    def _prepareVorticity(self, regions, labels, seed):
         self.vorticity_training = []
         self.vorticity_validation = []
         generator = torch.Generator().manual_seed(seed)
@@ -149,7 +161,7 @@ class OpenFOAMDataSet(Dataset):
                 self.vorticity_validation.append((self._all_inputs[validation], labels[validation]))
             print(f"Wake vorticity {case_id}: {len(train):,} training, {len(validation):,} validation points")
 
-    def _persistent_indices(self, regions, count, seed):
+    def _persistentIndices(self, regions, count, seed):
         if not count:
             return torch.empty(0, dtype=torch.long)
         generator = torch.Generator().manual_seed(seed)

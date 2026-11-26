@@ -1,10 +1,10 @@
 from enum import Enum, auto
 import torch
 from torch.nn.functional import smooth_l1_loss
-from losses import streamwise_vorticity
+from losses import streamwiseVorticity
 from validation import validation
-from dashboard.plotting import render_training_monitor
-from dashboard.server import start_dashboard_server
+from dashboard.plotting import renderForcePlots, renderTrainingMonitor
+from dashboard.server import startDashboardServer
 import webbrowser
 
 class TrainingPhase(Enum):
@@ -13,7 +13,7 @@ class TrainingPhase(Enum):
 
 
 class Trainer:
-    def __init__(self, model, dashboard_monitor, optimizer, data, pde_residual, loss_controller, config, diagnostics, collocator, checkpoint_manager, scheduler, device, boundaries=None):
+    def __init__(self, model, dashboard_monitor, optimizer, data, pde_residual, loss_controller, config, diagnostics, collocator, checkpoint_manager, scheduler, device, boundaries=None, forces=None):
         self.model = model
         self.dashboard_monitor = dashboard_monitor
         self.optimizer = optimizer
@@ -21,6 +21,7 @@ class Trainer:
         self.pde_residual = pde_residual
         self.loss_controller = loss_controller
         self.boundaries = boundaries
+        self.forces = forces
         self.config = config
         self.diagnostics = diagnostics
         self.latest_stats = None
@@ -47,24 +48,20 @@ class Trainer:
         self.target_scales = target_scales.to(self.device)
         
         if self.target_scales.shape != (4,):
-            raise ValueError(
-                "Expected four supervised target scales in [u, v, w, p] order, "
-                f"got shape {tuple(self.target_scales.shape)}"
-            )
-        self.loss_controller.set_target_scales(self.target_scales)
+            raise ValueError("Expected four supervised scales in [u, v, w, p] order")
+        self.loss_controller.setTargetScales(self.target_scales)
         print("Supervised target scales [u, v, w, p]:", self.target_scales)
 
         self.epoch = 0
-        self.phase = TrainingPhase.SUPERVISED
+        self.phase = TrainingPhase.PDE_AUTO
         self._last_residual = None
 
-    def _require_finite(self, value, name):
+    def _requireFinite(self, value, name):
         if not torch.isfinite(value).all():
-            bad = (~torch.isfinite(value)).sum().item()
-            raise FloatingPointError(f"Non-finite {name} at epoch {self.epoch} ({bad}/{value.numel()} values)")
+            raise FloatingPointError(f"Non-finite {name} at epoch {self.epoch}")
 
     def train(self):
-        self.dashboard_server = start_dashboard_server(self.dashboard_monitor.dashboard_dir,port=8000)
+        self.dashboard_server = startDashboardServer(self.dashboard_monitor.dashboard_dir,port=8000)
         webbrowser.open("http://localhost:8000/index.html")
         while self.epoch < self.config.EPOCHS:
             toLog = self.trainStep()
@@ -76,15 +73,20 @@ class Trainer:
             validation_due = self.epoch % self.config.VALIDATION_EVERY == 0
             if validation_due:
                 self.validate()
-            if self.plotNow and self.latest_fields is not None:
-                render_training_monitor(
-                    self.diagnostics,
-                    self.dashboard_monitor.dashboard_dir / "training_monitor.png",
-                    self._last_residual,
-                    self.latest_fields,
-                )
-            else:
-                self.plotNow = False
+            if self.plotNow:
+                if self.latest_fields is not None:
+                    centers, residuals = self.collocator.residualSnapshot()
+                    renderTrainingMonitor(
+                        self.diagnostics,
+                        self.dashboard_monitor.dashboard_dir / "training_monitor.png",
+                        self._last_residual,
+                        self.latest_fields,
+                        residual_snapshot=(centers, residuals),
+                        boundaries=self.boundaries,
+                    )
+                if self.forces is not None:
+                    renderForcePlots(self.forces, self.dashboard_monitor.dashboard_dir)
+                self.plotNow = self.latest_fields is not None or self.forces is not None
             if self.epoch % self.config.PRINT_EVERY == 0:
                 self.dashboard_monitor.update(self, plot_updated=self.plotNow)
 
@@ -94,56 +96,23 @@ class Trainer:
 
             self.epoch += 1
 
-    def warmup_boundaries(self):
-        if self.boundaries is None or self.config.BOUNDARY_WARMUP_STEPS == 0:
-            return
-        optimizer = torch.optim.Adam(self.model.parameters(), lr=self.initial_lr)
-        evaluation_batch = self.boundaries.sample()
-        with torch.no_grad():
-            initial = self.boundaries.loss(self.model, evaluation_batch).item()
-        print(f"Boundary initialization: {self.config.BOUNDARY_WARMUP_STEPS} steps, initial loss {initial:.6g}", flush=True)
-        for _ in range(self.config.BOUNDARY_WARMUP_STEPS):
-            optimizer.zero_grad()
-            loss = self.boundaries.loss(self.model, self.boundaries.sample())
-            self._require_finite(loss, "boundary warm-up loss")
-            loss.backward()
-            optimizer.step()
-        optimizer.zero_grad()
-        with torch.no_grad():
-            final = self.boundaries.loss(self.model, evaluation_batch)
-            self._require_finite(final, "boundary warm-up evaluation")
-        print(f"Boundary initialization complete: loss {final.item():.6g}", flush=True)
-
     def trainStep(self):
-        self.update_learning_rate()
+        if self.forces is not None:
+            self.forces.startStep(self.epoch, self.model)
+        self.updateLearningRate()
         self.optimizer.zero_grad()
-        if (
-            0 < self.epoch <= self.config.PRETRAIN_EPOCHS
-            and self.epoch % self.config.SUPERVISED_REFRESH_EVERY == 0
-        ):
-            self.data.refresh_training(self.config.SEED + self.epoch)
+        if self.epoch > 0 and self.epoch % self.config.SUPERVISED_REFRESH_EVERY == 0:
+            self.data.refreshTraining(self.config.SEED + self.epoch)
             print(f"Refreshed supervised training set at epoch {self.epoch}")
         x_data = self.data.train_inputs.to(self.device)
         targets = self.data.train_targets.to(self.device)
         pred = self.model(x_data)
-        self._require_finite(pred, "model prediction")
+        self._requireFinite(pred, "model prediction")
 
-        supervised = self.epoch <= self.config.PRETRAIN_EPOCHS
-        check_pde = (
-            not supervised
-            or self._last_residual is None
-            or self.epoch % self.config.PDE_DIAGNOSTIC_EVERY == 0
-        )
-        if check_pde:
-            x_colloc = self.collocator.getRefresh(self.config.N_COLLOCATION, epoch=self.epoch).to(self.device)
-            x_colloc.requires_grad_(True)
-            residual = self.pde_residual(self.model, x_colloc)
-            self._require_finite(residual, "PDE residual")
-            self._last_residual = residual.detach()
-        if supervised:
-            residual = self._last_residual
-
-        diagnostics_residual = residual.detach()
+        cells = self.collocator.getRefresh(self.config.N_COLLOCATION, epoch=self.epoch)
+        residual = self.pde_residual(self.model, cells)
+        self._requireFinite(residual, "PDE residual")
+        diagnostics_residual = self._last_residual = residual.detach()
         self.latest_pde_components = {
             "mom_x": diagnostics_residual[:, 0].square().mean(),
             "mom_y": diagnostics_residual[:, 1].square().mean(),
@@ -165,7 +134,7 @@ class Trainer:
         if self.boundaries is not None and self.config.BOUNDARY_LOSS_WEIGHT > 0:
             boundary_loss = self.boundaries.loss(self.model, self.boundaries.sample())
         vorticity_weight = getattr(self.config, "VORTICITY_LOSS_WEIGHT", 0.0)
-        vorticity_loss = self.wake_vorticity_loss() if vorticity_weight > 0 else None
+        vorticity_loss = self.wakeVorticityLoss() if vorticity_weight > 0 else None
         gradient_interval = getattr(self.config, "LOSS_GRADIENT_DIAGNOSTIC_EVERY", 0)
         loss = self.loss_controller.update(
             pred, targets, residual, epoch=self.epoch, model=self.model,
@@ -175,15 +144,17 @@ class Trainer:
                 self.loss_controller.latest_objective_gradients is None or self.epoch % gradient_interval == 0
             ),
         )
-        self._require_finite(loss, "total loss")
+        self._requireFinite(loss, "total loss")
         loss.backward()
         for name, parameter in self.model.named_parameters():
             if parameter.grad is not None:
-                self._require_finite(parameter.grad, f"gradient for {name}")
+                self._requireFinite(parameter.grad, f"gradient for {name}")
         self.optimizer.step()
-        return self.loss_controller.report_LL()
+        if self.forces is not None:
+            self.forces.record(self.epoch, self.model)
+        return self.loss_controller.reportLosses()
 
-    def wake_vorticity_loss(self):
+    def wakeVorticityLoss(self):
         count = self.config.VORTICITY_POINTS_PER_CASE
         generator = torch.Generator().manual_seed(self.config.SEED + self.epoch)
         inputs, targets, scales = [], [], []
@@ -192,12 +163,11 @@ class Trainer:
             inputs.append(points[idx])
             targets.append(labels[idx])
             scales.append(scale.expand(len(idx)))
-        prediction = streamwise_vorticity(self.model, torch.cat(inputs).to(self.device), create_graph=True)
+        prediction = streamwiseVorticity(self.model, torch.cat(inputs).to(self.device), create_graph=True)
         error = (prediction - torch.cat(targets).to(self.device)) / torch.cat(scales).to(self.device)
         return smooth_l1_loss(error, torch.zeros_like(error))
 
-    def update_learning_rate(self):
-        # Use the absolute epoch so a restart continues the same decay schedule.
+    def updateLearningRate(self):
         learning_rate = max(
             self.config.LR_MIN,
             self.initial_lr * 0.5 ** (self.epoch / self.config.LR_DECAY_HALF_LIFE),
@@ -218,7 +188,7 @@ class Trainer:
             wake = getattr(self.data, "vorticity_validation", ())
             if wake:
                 points, targets = map(torch.cat, zip(*wake))
-                prediction = streamwise_vorticity(self.model, points.to(self.device), create_graph=False).cpu()
+                prediction = streamwiseVorticity(self.model, points.to(self.device), create_graph=False).cpu()
                 error = prediction - targets
                 self.latest_vorticity_validation = {
                     "relative_l2": float(error.norm() / targets.norm().clamp_min(1e-12)),
@@ -226,7 +196,7 @@ class Trainer:
                     "count": len(targets),
                 }
         self.model.train()
-        self.diagnostics.log_validation(row, extras)
+        self.diagnostics.logValidation(row, extras)
         pred = extras["pred"]
         target = extras["target"]
         field_names = ["u", "v", "w", "p"]

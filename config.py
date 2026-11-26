@@ -9,6 +9,7 @@ class params:
             "l_ref": 3.83,
             "cross_ref":48.7,
             "rho_ref": 0.8499,
+            "a_ref": 0.0237645964,
             "case_id": "speed_33_27",
             "wake_start_x": 3.83,
         },
@@ -18,24 +19,24 @@ class params:
             "l_ref": 3.83,
             "cross_ref":48.7,
             "rho_ref": 0.8499,
+            "a_ref": 0.0237645964,
             "case_id": "speed_82_6",
             "wake_start_x": 3.83,
         },
     ]
 
     EPOCHS = 500000
-    PRETRAIN_EPOCHS = 20000
 
     LR = 5e-5
     LR_DECAY_HALF_LIFE = 5000
     LR_MIN = 1e-5
-    PDE_RAMP_EPOCHS = 15000
     PDE_MAX_GRAD_RATIO = 0.3
     PDE_GRADIENT_EVERY = 50
+    PDE_WEIGHT_HALF_LIFE = 25
     PDE_LAMBDA_MAX_GROWTH_FACTOR = 2.0
     BOUNDARY_LOSS_WEIGHT = 1.0
     BOUNDARY_POINTS_PER_GROUP = 256
-    BOUNDARY_WARMUP_STEPS = 200
+    FORCE_SAMPLES_PER_CASE = 256
 
     N_TRAIN_POINTS = 50000
     N_VAL_POINTS = 50000
@@ -43,23 +44,29 @@ class params:
     SUPERVISED_PERSISTENT_FRACTION = 0.05
     SUPERVISED_NEAR_BODY_DISTANCE = 0.10
     SUPERVISED_WAKE_DEFICIT = 0.05
-    VORTICITY_LOSS_WEIGHT = 0.05
+    VORTICITY_LOSS_WEIGHT = 0.0
     VORTICITY_POINTS_PER_CASE = 64
     LOSS_GRADIENT_DIAGNOSTIC_EVERY = 250
 
-    N_COLLOCATION = 8000
+    N_COLLOCATION = 960
+    COLLOCATION_CELLS_PER_CASE = 4096
+    COLLOCATION_REGION_QUOTAS = {
+        "fin_within_1mm": 60,
+        "fin_1mm_to_10cm": 144,
+        "near_body": 44,
+        "wake_core": 24,
+        "outer": 208,
+    }
     
     INPUT_VECTOR = 4
     OUTPUT_VECTOR = 4
     HIDDEN_LAYERS = 8
     HIDDEN_WIDTH = 128
     SPATIAL_FOURIER_FREQUENCIES = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0)
+    STREAMWISE_FOURIER_FREQUENCIES = (128.0,)
 
     COLLOCATION_REFRESH_EVERY = 200
-    PDE_DIAGNOSTIC_EVERY = 250
     SUPERVISED_REFRESH_EVERY = 250
-
-    USE_FROZEN_NUT_LAPLACIAN = True
 
     STRATIFIED_SAMPLING = True
 
@@ -83,5 +90,3 @@ class params:
         "nut": "nut",
         "k": "k"
     }
-    
-    DYNAMIC_VISCOSITY = 1.816e-5
