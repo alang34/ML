@@ -16,6 +16,7 @@
 !/training.py
 !/validation.py
 !/wallGeometry.py
+!/roadmap.md
 
 !/dashboard/
 !/dashboard/hardware.py
