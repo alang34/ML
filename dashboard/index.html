@@ -15,7 +15,8 @@ h1,h2,h3,p{margin:0}h1{font-size:1.75rem}h2{font-size:1.02rem}h3{font-size:.9rem
 .section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 9px}.grid-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
 .panel{padding:13px;overflow:auto}.panel-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:right;font-size:.83rem}th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:650}
-.plot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.plot-panel{padding:12px;min-width:0}.plot-panel h3{margin-bottom:8px;color:#e2e8f0}.plot-panel img{display:block;width:100%;height:auto;background:#fff;border-radius:8px}.plot-panel.missing img{display:none}.plot-placeholder{display:none;min-height:180px;align-items:center;justify-content:center;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px;padding:20px}.plot-panel.missing .plot-placeholder{display:flex}.monitor-full{grid-column:1/-1}
+.plot-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.plot-panel{padding:12px;min-width:0}.plot-panel h3{margin-bottom:8px;color:#e2e8f0}.plot-panel img{display:block;width:100%;height:auto;background:#fff;border-radius:8px}.plot-panel.missing img{display:none}.plot-placeholder{display:none;min-height:180px;align-items:center;justify-content:center;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px;padding:20px}.plot-panel.missing .plot-placeholder{display:flex}.monitor-full{grid-column:1/-1}
+@media(max-width:1150px){.plot-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){.plot-grid{grid-template-columns:1fr}}
 .log-entry{display:grid;grid-template-columns:110px 190px 1fr;gap:12px;padding:7px 0;border-bottom:1px solid var(--border);font-size:.81rem}
 .alerts{padding:13px;margin-bottom:12px}.alert-entry{display:grid;grid-template-columns:86px 185px 1fr;gap:10px;padding:9px 10px;margin-top:7px;border-radius:8px;border-left:5px solid #64748b;background:var(--panel2)}
 .alert-entry.warning{border-left-color:var(--warn)}.alert-entry.error{border-left-color:var(--bad)}.alert-entry.info{border-left-color:#3b82f6}.alert-entry.success{border-left-color:var(--good)}
@@ -23,7 +24,9 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,t
 button{border:1px solid #475569;background:var(--panel2);color:var(--text);border-radius:7px;padding:5px 9px;cursor:pointer}
 .kv-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 14px}.kv{border-bottom:1px solid var(--border);padding:6px 0}.kv .k{font-size:.74rem;color:var(--muted)}.kv .v{font-size:.86rem;margin-top:2px;word-break:break-word}
 footer{color:var(--muted);font-size:.74rem;text-align:right;padding:14px 2px 0}
-@media(max-width:1400px){.metrics{grid-template-columns:repeat(3,1fr)}.kv-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:1000px){.grid-two,.plot-grid{grid-template-columns:1fr}.monitor-full{grid-column:auto}.kv-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:650px){#root{padding:12px}header{flex-direction:column}.metrics{grid-template-columns:repeat(2,1fr)}.kv-grid{grid-template-columns:1fr}.log-entry,.alert-entry{grid-template-columns:1fr}}
+@media(max-width:1400px){.metrics{grid-template-columns:repeat(3,1fr)}.kv-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:1000px){.grid-two{grid-template-columns:1fr}.monitor-full{grid-column:auto}.kv-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:650px){#root{padding:12px}header{flex-direction:column}.metrics{grid-template-columns:repeat(2,1fr)}.kv-grid{grid-template-columns:1fr}.log-entry,.alert-entry{grid-template-columns:1fr}}
+.live-chart{display:block;width:100%;aspect-ratio:16/9}.chart-legend{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:.78rem}.chart-legend i{display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:5px}
+.plot-panel{background:#fff;color:#0f172a}.plot-panel h3{color:inherit}.plot-panel .muted,.plot-panel .plot-placeholder{color:#475569}
 </style>
 </head>
 <body>
@@ -55,11 +58,7 @@ footer{color:var(--muted);font-size:.74rem;text-align:right;padding:14px 2px 0}
 <section class="panel"><div id="configGrid" class="kv-grid"></div></section>
 
 <div class="section-title"><h2>Plots</h2><span id="updatedAt" class="muted"></span></div>
-<section class="plot-grid">
-<article class="plot-panel missing" data-image="force_monitor.png"><h3>Mean aerodynamic force coefficients</h3><img alt="Dimensionless drag, lift, and total force coefficients with surface-sampling uncertainty"><div class="plot-placeholder">Waiting for force coefficients</div></article>
-<article class="plot-panel missing" data-image="force_delta.png"><h3>Step-to-step coefficient changes</h3><img alt="Signed changes in drag, lift, and total force coefficients with paired uncertainty"><div class="plot-placeholder">Waiting for coefficient changes</div></article>
-<article class="plot-panel monitor-full" data-image="training_monitor.png"><h3>Combined training monitor</h3><img alt="Combined training monitor"><div class="plot-placeholder">Waiting for training_monitor.png</div></article>
-</section>
+<div id="liveCharts"></div>
 
 <div class="section-title"><h2>Logs</h2></div>
 <section class="grid-two">
@@ -69,6 +68,7 @@ footer{color:var(--muted);font-size:.74rem;text-align:right;padding:14px 2px 0}
 <footer id="footerStatus">Waiting for status.json</footer>
 </div>
 
+<script src="liveCharts.js"></script>
 <script>
 const POLL_MS=1000;
 const fmt=(x,d=3)=>(x==null||!Number.isFinite(Number(x)))?'--':Number(x).toExponential(d);
@@ -93,6 +93,7 @@ function renderCards(d){
  ['Total loss',fmt(L.total),'Data '+fmt(L.data)],
  ['Weighted PDE',fmt(L.weighted_pde),'Raw '+fmt(L.pde_raw)],
  ['Weighted boundary',fmt(L.weighted_boundary),'Raw '+fmt(L.boundary_raw)],
+ ['Wall pressure',fmt(L.weighted_wall_pressure),'Raw '+fmt(L.wall_pressure_raw)],
  ['Effective lambda',fmt(P.effective_lambda,2),'Actual ratio '+ratioPct(P.actual_grad_ratio)],
  ['ETA',fixed(T.eta_minutes,1)+' min','Elapsed '+fixed(T.elapsed_minutes,1)+' min']];
  document.getElementById('metricCards').innerHTML=cards.map(c=>`<div class="metric"><div class="label">${esc(c[0])}</div><div class="value">${c[1]}</div><div class="detail">${esc(c[2])}</div></div>`).join('');
@@ -101,7 +102,7 @@ function renderTables(d){
  const L=d.losses||{},P=d.pde||{},C=d.comparisons||{};
  const objective=d.objective||{},terms=objective.weighted_terms||{},g=objective.gradients;
  const lossTotal=L.total>0?L.total:null;
- const names=[['data','CFD velocity and pressure'],['boundary','Boundary'],['vorticity','Wake vorticity'],
+ const names=[['data','CFD velocity and pressure'],['near_wall','Near-wall velocity'],['boundary','Boundary'],['wall_pressure','Wall pressure'],['vorticity','Wake vorticity'],
               ['momentum','Momentum'],['mass','Mass continuity (by construction)']];
  const totalNorm=Object.values(g?.norms||{}).reduce((sum,n)=>sum+(Number(n)||0),0);
  document.getElementById('objectiveTable').innerHTML=table(['Term','Weighted loss','Share of total','Gradient norm','Share of norms'],
@@ -110,12 +111,13 @@ function renderTables(d){
    return [esc(label),fmt(terms[key]),lossTotal&&terms[key]!=null?pct(terms[key]/lossTotal):'--',fmt(norm),totalNorm>0?pct(norm/totalNorm):'--'];
   }));
  document.getElementById('objectiveGradientNote').textContent=g
-  ? `Weighted parameter gradients at epoch ${g.epoch}. Shares compare magnitudes before Adam; gradients can reinforce or cancel.`
+  ? `Weighted parameter gradients at epoch ${g.epoch}. Shares compare magnitudes before Adam.` +
+    (g.wall_data_cosine == null ? '' : ` Wall velocity–CFD cosine: ${fixed(g.wall_data_cosine,3)}.`)
   : 'Waiting for a gradient measurement.';
  document.getElementById('lossTable').innerHTML=table(['Quantity','Value','Comparison'],[
  ['Total loss',fmt(L.total),'Optimizer objective'],['Data loss',fmt(L.data),'Supervised CFD objective'],
  ['Raw PDE loss',fmt(L.pde_raw),'Before lambda'],['Weighted PDE loss',fmt(L.weighted_pde),ratioPct(C.weighted_pde_to_data)+' of data loss'],
- ['Effective lambda',fmt(P.effective_lambda),'PDE loss multiplier'],['EMA cosine',fixed(P.gradient_cosine,3),'Gate '+ratioPct(P.cosine_gate)],
+ ['Effective lambda',fmt(P.effective_lambda),'PDE loss multiplier'],['Data–PDE cosine',fixed(P.gradient_cosine,3),'Gate '+ratioPct(P.cosine_gate)],
  ['Target ratio cap',ratioPct(P.scheduled_ratio_cap),'Maximum target gradient ratio'],['Desired ratio',ratioPct(P.desired_grad_ratio),'Cap x cosine gate'],
  ['Target weighted ratio',ratioPct(P.target_grad_ratio),'EMA-smoothed desired ratio'],['Actual weighted ratio',ratioPct(P.actual_grad_ratio),'Applied PDE/data gradient ratio'],
  ['Data gradient norm',fmt(P.data_grad_norm),''],['Raw PDE gradient norm',fmt(P.pde_grad_norm),fixed(C.pde_to_data_grad_ratio,2)+'x data gradient'],
@@ -143,7 +145,7 @@ function renderOptional(d){
  document.getElementById('validationExtra').innerHTML=rows.length?table(['Metric','Value'],rows):'<div class="muted">No regional or Uref validation metrics published yet.</div>';
  const cfg={...(d.configuration||{}),...(d.config||{})};
  if(d.collocation)for(const [k,v] of Object.entries(d.collocation))cfg['collocation.'+k]=v;
- for(const [k,v] of Object.entries({status_update_every:d.status_update_every,image_update_every:d.image_update_every,total_epochs:d.total_epochs,phase:d.phase}))if(v!=null&&cfg[k]==null)cfg[k]=v;
+ for(const [k,v] of Object.entries({status_update_every:d.status_update_every,chart_update_every:d.chart_update_every,total_epochs:d.total_epochs,phase:d.phase}))if(v!=null&&cfg[k]==null)cfg[k]=v;
  document.getElementById('configGrid').innerHTML=Object.keys(cfg).length?Object.entries(cfg).map(([k,v])=>`<div class="kv"><div class="k">${esc(k)}</div><div class="v">${esc(typeof v==='object'?JSON.stringify(v):v)}</div></div>`).join(''):'<div class="muted">No configuration dictionary published yet.</div>';
 }
 function renderLogs(d){
@@ -154,23 +156,13 @@ function renderLogs(d){
  const events=d.event_log||d.collocation_log||d.events||[];
  document.getElementById('eventLog').innerHTML=events.length?events.slice().reverse().map(e=>typeof e==='string'?`<div class="log-entry"><span></span><span></span><span>${esc(e)}</span></div>`:`<div class="log-entry"><span>${e.epoch==null?'':`Epoch ${Number(e.epoch).toLocaleString()}`}</span><span>${esc(e.time||'')}</span><span>${esc(e.message||e.event||'')}</span></div>`).join(''):'<div class="muted">No event/collocation log published yet.</div>';
 }
-function refreshImages(force=false){
- const stamp=Date.now();
- document.querySelectorAll('.plot-panel[data-image]').forEach(panel=>{
-  const img=panel.querySelector('img'); if(!force&&img.dataset.loaded)return;
-  img.onerror=()=>{panel.classList.add('missing');img.dataset.loaded=''};
-  img.onload=()=>{panel.classList.remove('missing');img.dataset.loaded='1'};
-  img.src=`${panel.dataset.image}?t=${stamp}`;
- });
-}
 function render(d){
  const e=Number(d.epoch||0),t=Number(d.total_epochs||0);
- document.getElementById('subtitle').textContent=`Epoch ${e.toLocaleString()} / ${t.toLocaleString()} - ${d.phase||'--'} - metrics every ${d.status_update_every??'--'} epoch; plots every ${d.image_update_every??'--'}`;
+ document.getElementById('subtitle').textContent=`Epoch ${e.toLocaleString()} / ${t.toLocaleString()} - ${d.phase||'--'} - metrics every ${d.status_update_every??'--'} epoch; wall charts every ${d.chart_update_every??'--'}`;
  document.getElementById('statusBadge').textContent=d.status||'Training';
  renderCards(d);renderTables(d);renderOptional(d);renderLogs(d);
- document.getElementById('updatedAt').textContent=`Metrics ${d.updated_at||'--'} | Plot epoch ${d.plot_epoch??'--'}`;
+ document.getElementById('updatedAt').textContent=`Metrics ${d.updated_at||'--'}`;
  document.getElementById('footerStatus').textContent=`Last status update: ${d.updated_at||'--'} | Browser refresh: ${POLL_MS} ms`;
- if(d.plot_updated)refreshImages(true);
 }
 function renderAlerts(p){
  const a=(p&&p.alerts)||[],panel=document.getElementById('alertPanel');panel.hidden=a.length===0;
@@ -180,9 +172,10 @@ async function refresh(){
  try{const r=await fetch('status.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error(r.status);render(await r.json())}
  catch(e){document.getElementById('statusBadge').textContent='Waiting for update';document.getElementById('footerStatus').textContent='status.json unavailable: '+e}
  try{const a=await fetch('alerts.json?t='+Date.now(),{cache:'no-store'});if(a.ok)renderAlerts(await a.json())}catch(e){}
+ await Promise.all([refreshLiveCharts("live_charts.json"), refreshLiveCharts("wall_charts.json"), refreshLiveCharts("diagnostic_charts.json")]);
 }
 document.getElementById('clearAlerts').addEventListener('click',()=>{document.getElementById('alertPanel').hidden=true;document.getElementById('alertList').innerHTML=''});
-refreshImages(true);refresh();setInterval(refresh,POLL_MS);
+refresh();setInterval(refresh,POLL_MS);
 </script>
 </body>
 </html>

@@ -5,7 +5,6 @@ import torch
 
 from losses import deviatoricStrain, velocityGradient
 
-
 class ForceDiagnostics:
     """Record loads and paired uncertainty on fixed area-weighted wall samples."""
 
@@ -13,7 +12,7 @@ class ForceDiagnostics:
         self.samples_per_case = samples_per_case
         self.case_labels = [f"{case['u_ref']:g} m/s" for case, *_ in surfaces]
         self.force_scale = torch.tensor(
-            [0.5 * case["rho_ref"] * case["u_ref"]**2 * case["a_ref"] for case, *_ in surfaces],
+            [0.5 * case["rho_ref"] * case["u_ref"] ** 2 * case["a_ref"] for case, *_ in surfaces],
             dtype=torch.float64,
         )
         self.epochs = torch.empty(epochs, dtype=torch.long)
@@ -21,6 +20,8 @@ class ForceDiagnostics:
         self.count = 0
         self.previous = None
         self.signature = None
+        self._cached_geometry = None
+        self._wall_lookup = None
         if not surfaces or samples_per_case <= 0:
             return
 
@@ -49,20 +50,26 @@ class ForceDiagnostics:
         self.speed = self.inputs.new_tensor(scale)[:, None]
         self.density = self.inputs.new_tensor(density)[:, None]
         self.areas = torch.tensor(areas, dtype=torch.float64)[:, None, None]
+        self._identity = torch.eye(3, dtype=self.inputs.dtype, device=self.inputs.device)
+        self._mu_speed = self.viscosity * self.density * self.speed
 
     @torch.no_grad()
     def sampleLoads(self, model):
+        geometry = getattr(model, "wall_geometry", None)
+        if geometry is not self._cached_geometry:
+            self._wall_lookup = geometry.prepareLookup(self.inputs) if geometry is not None else None
+            self._cached_geometry = geometry
         with torch.enable_grad():
             inputs = self.inputs.detach().requires_grad_(True)
-            prediction = model(inputs)
+            prediction = (model(inputs, wall_lookup=self._wall_lookup)
+                          if self._wall_lookup is not None else model(inputs))
             gradient = velocityGradient(prediction[:, :3], inputs, model, create_graph=False)
         cases = len(self.case_labels)
         pressure = prediction[:, 3].reshape(cases, -1)
         pressure = (pressure[:, 1:] - pressure[:, :1]) * self.speed.square()
-        strain = deviatoricStrain(gradient, torch.eye(3, dtype=inputs.dtype, device=inputs.device))
+        strain = deviatoricStrain(gradient, self._identity)
         strain = strain.reshape(cases, -1, 3, 3)[:, 1:]
-        mu_speed = self.viscosity * self.density * self.speed
-        shear = (strain @ self.normals[..., None]).squeeze(-1) * mu_speed[..., None]
+        shear = (strain @ self.normals[..., None]).squeeze(-1) * self._mu_speed[..., None]
         traction = pressure[..., None] * self.normals - shear
         return traction.cpu().double() * self.areas
 
@@ -72,17 +79,17 @@ class ForceDiagnostics:
         row = self.history[self.count]
         row.fill_(float("nan"))
         self.epochs[self.count] = epoch
-        estimate = self._estimate(model)
+        estimate = self.estimateLoads(model)
         if estimate is not None:
             values, effects = estimate
             row[:, 0] = values
             if self.samples_per_case > 1:
-                row[:, 1] = self._halfWidth(effects)
-            if self.previous is not None and self.previous[0] == epoch - 1:
+                row[:, 1] = self.halfWidth(effects)
+            if self.previous is not None and self.previous[0] < epoch:
                 _, last_values, last_effects = self.previous
                 row[:, 2] = values - last_values
                 if self.samples_per_case > 1:
-                    row[:, 3] = self._halfWidth(effects - last_effects)
+                    row[:, 3] = self.halfWidth(effects - last_effects)
             self.previous = (epoch, values, effects)
         else:
             self.previous = None
@@ -90,11 +97,11 @@ class ForceDiagnostics:
 
     def startStep(self, epoch, model):
         if self.signature is not None and not self.count and self.previous is None:
-            estimate = self._estimate(model)
+            estimate = self.estimateLoads(model)
             if estimate is not None:
                 self.previous = (epoch - 1, *estimate)
 
-    def _estimate(self, model):
+    def estimateLoads(self, model):
         loads = self.sampleLoads(model)
         if not loads.isfinite().all():
             return None
@@ -108,7 +115,7 @@ class ForceDiagnostics:
         magnitude_effect[undefined] = float("nan")
         return values, torch.cat((centered[:, :, (0, 2)], magnitude_effect), dim=2)
 
-    def _halfWidth(self, effects):
+    def halfWidth(self, effects):
         return 1.96 * effects.std(dim=1, unbiased=True) / math.sqrt(self.samples_per_case)
 
     def stateDict(self):
@@ -131,4 +138,5 @@ class ForceDiagnostics:
         self.epochs[:self.count] = epochs[:self.count]
         self.history[:self.count] = history[:self.count]
         previous = state["previous"]
-        self.previous = (previous[0], previous[1].cpu(), previous[2].cpu()) if previous and previous[0] == epoch else None
+        if previous and self.count and previous[0] == int(self.epochs[self.count - 1]):
+            self.previous = previous[0], previous[1].cpu(), previous[2].cpu()

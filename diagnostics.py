@@ -1,5 +1,7 @@
+from math import lcm
 import torch
 from pathlib import Path
+from runtimeTiming import RuntimeHistory
 
 class LogCol:
     EPOCH = 0
@@ -28,6 +30,10 @@ class LogCol:
     TARGET_GRAD_RATIO = 23
     WEIGHTED_BOUNDARY_LOSS = 24
     WEIGHTED_VORTICITY_LOSS = 25
+    LEGACY_WALL_LOSS = 26
+    WEIGHTED_WALL_PRESSURE_LOSS = 27
+    SCALED_DATA_LOSS = 28
+    NEAR_WALL_LOSS = 29
 
 class ValLogCol:
     EPOCH = 0
@@ -39,6 +45,9 @@ class ValLogCol:
     FREESTREAM_ERROR = 6
     OVERALL_ERROR = 7
 
+def validationCountThrough(epoch, config):
+    validation, plots = config.VALIDATION_EVERY, config.PLOT_EVERY
+    return 1 + epoch // validation + epoch // plots - epoch // lcm(validation, plots)
 
 class Diagnoser:
     def __init__(self, loss_controller, u_ref, config, model, data, save_dir=None):
@@ -53,11 +62,12 @@ class Diagnoser:
         else:
             self.save_dir = None
 
-        self.trainingHistory = torch.zeros(config.EPOCHS, 26)
+        self.trainingHistory = torch.zeros(config.EPOCHS, LogCol.NEAR_WALL_LOSS + 1)
         self._log_idx = 0
+        self.runtime = RuntimeHistory(config.EPOCHS)
 
         last_epoch = config.EPOCHS - 1
-        num_val_points = last_epoch // config.VALIDATION_EVERY + 1
+        num_val_points = validationCountThrough(last_epoch, config)
         self.validationHistory = torch.zeros(num_val_points, 8)
         self._val_idx = 0
 
@@ -67,25 +77,25 @@ class Diagnoser:
         cov, mean, std = self.loss_controller.pdeStability(
             self.loss_controller.loss_history, self.loss_controller.window
         )
-        slope = self.loss_controller.pdeTrend(
-            self.loss_controller.loss_history, self.loss_controller.window
-        )
-        mom_x = float(pde_components["rx_rms"].detach().cpu())
-        mom_y = float(pde_components["ry_rms"].detach().cpu())
-        mom_z = float(pde_components["rz_rms"].detach().cpu())
-        cont = float(pde_components["rc_rms"].detach().cpu())
+        slope = self.loss_controller.pdeTrend(self.loss_controller.loss_history, self.loss_controller.window)
+        residual_rms = [pde_components[key] if pde_components is not None else float("nan")
+                        for key in ("rx_rms", "ry_rms", "rz_rms", "rc_rms")]
         logRow = torch.hstack([
             torch.tensor([epoch], dtype=torch.float32),
             torch.tensor(loss, dtype=torch.float32),
             torch.tensor([cov, mean, std, slope], dtype=torch.float32),
-            torch.tensor([mom_x, mom_y, mom_z, cont], dtype = torch.float32)
-            ,torch.tensor([
+            torch.tensor(residual_rms, dtype=torch.float32),
+            torch.tensor([
                 self.loss_controller.gradient_cosine,
                 self.loss_controller.data_grad_norm,
                 self.loss_controller.pde_grad_norm,
                 self.loss_controller.pde_grad_ratio,
                 self.loss_controller.latest_weighted_boundary_loss,
                 self.loss_controller.latest_weighted_vorticity_loss,
+                0.0,
+                self.loss_controller.latest_weighted_wall_pressure_loss,
+                self.loss_controller.latest_data_loss,
+                self.loss_controller.latest_near_wall_loss,
             ], dtype=torch.float32)
         ])
         self.trainingHistory[self._log_idx] = logRow
@@ -96,10 +106,8 @@ class Diagnoser:
         self._val_idx += 1
         self.latest_val_extras = extras
 
-    def _filled(self):
+    def filledTraining(self):
         return self.trainingHistory[:self._log_idx].numpy()
 
-    def _filledVal(self):
+    def filledValidation(self):
         return self.validationHistory[:self._val_idx].numpy()
-    
-    
